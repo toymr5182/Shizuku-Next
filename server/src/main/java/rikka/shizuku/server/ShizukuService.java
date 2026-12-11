@@ -670,14 +670,21 @@ public class ShizukuService extends Service<ShizukuUserServiceManager, ShizukuCl
 
             for (String packageName : PackageManagerApis.getPackagesForUidNoThrow(uid)) {
                 PackageInfo pi = Android17Compat.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS, userId);
-                if (pi == null || pi.requestedPermissions == null || !ArraysKt.contains(pi.requestedPermissions, PERMISSION)) {
+                if (pi == null) {
                     continue;
                 }
 
-                // The record has to name the packages it covers: the app list and the start-up
-                // clean-up both read that list, and leaving it empty is what took a granted app
-                // off the list until the next server start.
+                // The record has to name the packages it covers: the start-up clean-up drops a
+                // record that names no package at all. That used to be every package whose app
+                // does not ship the Shizuku API, so granting one of them now has to name it
+                // too, or the grant is silently gone at the next server start.
                 packages.add(packageName);
+
+                // Only an app that declares the permission can be granted the platform's
+                // runtime permission; the record above is what the server itself enforces.
+                if (pi.requestedPermissions == null || !ArraysKt.contains(pi.requestedPermissions, PERMISSION)) {
+                    continue;
+                }
 
                 // Answered rather than assumed: a grant this could not make leaves the record
                 // saying allowed while the platform never heard about it, which is a permission
@@ -717,28 +724,13 @@ public class ShizukuService extends Service<ShizukuUserServiceManager, ShizukuCl
                 if (Objects.equals(MANAGER_APPLICATION_ID, pi.packageName)) continue;
                 if (pi.applicationInfo == null) continue;
 
-                int uid = pi.applicationInfo.uid;
-                int flags = 0;
-                ShizukuConfig.PackageEntry entry = configManager.find(uid);
-                if (entry != null && (entry.packages == null
-                        || entry.packages.contains(pi.packageName))) {
-                    flags = entry.flags & ConfigManager.MASK_PERMISSION;
-                }
-
-                boolean client = pi.applicationInfo.metaData != null
-                        && pi.applicationInfo.metaData.getBoolean("moe.shizuku.client.V3_SUPPORT", false)
-                        && pi.requestedPermissions != null
-                        && ArraysKt.contains(pi.requestedPermissions, PERMISSION);
-
-                // A record that does not name this package says nothing about it rather than
-                // "no": the record written when the manager grants an app is keyed by UID and
-                // names the packages it covers separately, and a record that named none of them
-                // used to drop every app of that UID from this list - including the one that had
-                // just been granted - until the server was restarted. What decides for an
-                // unnamed package is whether it is a client at all.
-                if (flags != 0 || client) {
-                    list.add(pi);
-                }
+                // Every installed app is listed, not just the ones that declare the client
+                // metadata and permission. The manager decides who may use the service, and it
+                // has to be able to pre-authorise an app that does not ship the API yet - or
+                // that only declares the permission the old way. Filtering the list by what an
+                // app declares made that impossible, and it also hid granted apps whose record
+                // did not name their package.
+                list.add(pi);
             }
 
         }
